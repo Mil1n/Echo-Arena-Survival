@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { GameResult, GameSettings } from "./components/EchoArenaGame";
+import { emptyProgress, normalizeProgress, recordRun, dayKey } from "./progress";
+import type { Progress } from "./progress";
 
 const EchoArenaGame = dynamic(() => import("./components/EchoArenaGame"), {
   ssr: false,
@@ -26,13 +28,6 @@ type HudState = {
   boss: boolean;
 };
 
-type Progress = {
-  best: number;
-  dailyBest: number;
-  attempts: number;
-  unlocked: string[];
-};
-
 const DEFAULT_SETTINGS: GameSettings = {
   volume: 0.65,
   screenShake: true,
@@ -51,12 +46,7 @@ const EMPTY_HUD: HudState = {
   boss: false,
 };
 
-const EMPTY_PROGRESS: Progress = {
-  best: 0,
-  dailyBest: 0,
-  attempts: 0,
-  unlocked: [],
-};
+const EMPTY_PROGRESS = emptyProgress();
 
 function hashSeed(value: string) {
   let hash = 2166136261;
@@ -129,7 +119,7 @@ export default function Home() {
       const savedProgress = window.localStorage.getItem("echo-arena-progress-v1");
       const savedSettings = window.localStorage.getItem("echo-arena-settings-v1");
       if (savedProgress) {
-        restoredProgress = { ...EMPTY_PROGRESS, ...JSON.parse(savedProgress) };
+        restoredProgress = normalizeProgress(JSON.parse(savedProgress));
       }
       if (savedSettings) {
         restoredSettings = { ...DEFAULT_SETTINGS, ...JSON.parse(savedSettings) };
@@ -194,17 +184,7 @@ export default function Home() {
       setScreen("result");
 
       setProgress((current) => {
-        const attempts = current.attempts + 1;
-        const unlocked = [...current.unlocked];
-        if (attempts >= 1 && !unlocked.includes("prism-trail")) {
-          unlocked.push("prism-trail");
-        }
-        const next = {
-          best: Math.max(current.best, nextResult.score),
-          dailyBest: Math.max(current.dailyBest, nextResult.score),
-          attempts,
-          unlocked,
-        };
+        const next = recordRun(current, nextResult, seed === dailySeed());
         try {
           window.localStorage.setItem(
             "echo-arena-progress-v1",
@@ -216,7 +196,7 @@ export default function Home() {
         return next;
       });
     },
-    [],
+    [seed],
   );
 
   const shareResult = useCallback(async () => {
@@ -336,6 +316,7 @@ export default function Home() {
               ) : null}
 
               <div className="intro-actions">
+                {!isDaily ? <button className="secondary-button" type="button" onClick={() => {setSeed(dailySeed()); setChallengeScore(0);}}>АРЕНА ДНЯ</button> : null}
                 <button className="primary-button" type="button" onClick={startRun}>
                   <span>ВОЙТИ В ЭХО</span>
                   <kbd>SPACE</kbd>
@@ -371,7 +352,9 @@ export default function Home() {
             <span>WASD / СТРЕЛКИ / ПАЛЕЦ — ДВИЖЕНИЕ</span>
             <span>SPACE / КНОПКА — ИМПУЛЬС</span>
             <span className="best-score">ЛИЧНЫЙ РЕКОРД · {formatScore(progress.best)}</span>
+            <span className="best-score">СЕГОДНЯ · {formatScore(progress.dailyDay === dayKey() ? progress.dailyBest : 0)}</span>
           </footer>
+          {progress.recent.length ? <details className="recent-runs"><summary>ПОСЛЕДНИЕ ЗАБЕГИ · {progress.attempts}</summary><ol>{[...progress.recent].reverse().map((run, index) => <li key={index}><span>{run.day} · {run.daily ? "Арена дня" : "Вызов"}</span><strong>{formatScore(run.score)} · {run.won ? "победа" : `${run.survived}с`}</strong></li>)}</ol></details> : null}
         </section>
       ) : (
         <section className={`game-screen ${screen === "result" ? "is-ended" : ""}`}>
@@ -507,6 +490,7 @@ export default function Home() {
                     <span aria-hidden="true">↗</span> БРОСИТЬ ВЫЗОВ
                   </button>
                 </div>
+                <button className="secondary-button" type="button" onClick={() => setScreen("intro")}>В МЕНЮ · АРХИВ</button>
                 <p className="result-footnote">
                   Арена и seed сохранятся — друг сыграет в тех же условиях.
                 </p>

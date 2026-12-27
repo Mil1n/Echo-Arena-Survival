@@ -866,3 +866,8 @@ h1 span {
     transition-duration: 0.001ms !important;
   }
 }
+
+.recent-runs { width:min(100%,720px); margin:1rem auto; border:1px solid currentColor; padding:.75rem; border-radius:.6rem; }
+.recent-runs summary { cursor:pointer; letter-spacing:.08em; }
+.recent-runs ol { display:grid; gap:.35rem; padding-left:1.75rem; margin:.65rem 0 0; }
+.recent-runs li span { margin-right:.75rem; }
