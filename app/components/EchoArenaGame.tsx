@@ -2,6 +2,14 @@
 
 import { useEffect, useRef } from "react";
 import type { Application, Graphics, Ticker } from "pixi.js";
+import { ARENA_INFO, bossActions, bossInfo, difficultyAt, resolveRules } from "../paradox-rules";
+import type { ArenaId, BossId, ModeId, RunConfig } from "../paradox-rules";
+import { ECHO_STYLES, echoHit, echoShield, echoSynergy, prepareEcho } from "../paradox-echo";
+import type { EchoStyle } from "../paradox-echo";
+import { applyUpgrade, buildStats, initialBuild, upgradeOffer } from "../paradox-upgrades";
+import type { UpgradeId, UpgradeOffer } from "../paradox-upgrades";
+import { createRouteRecorder } from "../paradox-replay";
+import type { ReplayData } from "../paradox-replay";
 
 export type GameSettings = {
   volume: number;
@@ -9,6 +17,8 @@ export type GameSettings = {
   flash: number;
   haptics: boolean;
   highContrast: boolean;
+  quality?: "low" | "high";
+  gamepad?: boolean;
 };
 
 export type GameResult = {
@@ -20,6 +30,12 @@ export type GameResult = {
   cause: string;
   title: string;
   won: boolean;
+  mode: ModeId;
+  arena: ArenaId;
+  stage: number;
+  bossKills: number;
+  echoKills: number;
+  replay?: ReplayData;
 };
 
 export type GameHud = {
@@ -30,11 +46,21 @@ export type GameHud = {
   echoes: number;
   echoCountdown: number;
   boss: boolean;
+  elapsed: number;
+  echoCap: number;
+  bossName?: string;
+  bossKills: number;
+  objective?: string;
 };
 
 export type EchoArenaGameProps = {
   seed: number;
   settings: GameSettings;
+  runConfig?: RunConfig;
+  echoStyle?: EchoStyle;
+  trailColor?: number;
+  paused?: boolean;
+  onOffer?: (offer: UpgradeOffer | null) => void;
   onGameOver: (result: GameResult) => void;
   onHud?: (hud: GameHud) => void;
 };
@@ -47,7 +73,6 @@ export const ECHO_ARENA_PAUSE_EVENT = "echo-arena-pause" as const;
 
 const WORLD_WIDTH = 960;
 const WORLD_HEIGHT = 600;
-const ROUND_SECONDS = 60;
 const ECHO_SECONDS = 6;
 const PLAYER_RADIUS = 14;
 const PLAYER_SPEED = 255;
@@ -64,6 +89,9 @@ type EnemyState = "pursuit" | "telegraph" | "dash";
 type Enemy = Point & {
   id: number;
   kind: EnemyKind;
+  bossId?: BossId;
+  attackIndex: number;
+  drain?: Point & { at: number; radius: number };
   state: EnemyState;
   radius: number;
   speed: number;
@@ -119,6 +147,7 @@ type Pulse = Point & {
   age: number;
   duration: number;
   maxRadius: number;
+  fromEcho: boolean;
   graphic: Graphics;
 };
 
@@ -183,6 +212,11 @@ function sampleRecording(frames: RecordingFrame[], time: number): RecordingFrame
 export default function EchoArenaGame({
   seed,
   settings,
+  runConfig,
+  echoStyle = "classic",
+  trailColor = 0x51deff,
+  paused = false,
+  onOffer,
   onGameOver,
   onHud,
 }: EchoArenaGameProps) {
@@ -190,6 +224,13 @@ export default function EchoArenaGame({
   const settingsRef = useRef(settings);
   const gameOverRef = useRef(onGameOver);
   const hudRef = useRef(onHud);
+  const offerRef = useRef(onOffer);
+  const pauseRef = useRef(paused);
+  const mode = runConfig?.mode ?? "classic";
+  const arena = runConfig?.arena ?? "core";
+  const stage = runConfig?.stage ?? 0;
+  useEffect(() => { offerRef.current = onOffer; }, [onOffer]);
+  useEffect(() => { pauseRef.current = paused; }, [paused]);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -214,18 +255,27 @@ export default function EchoArenaGame({
     let reducedMotion = false;
     let audioContext: AudioContext | null = null;
 
-    const gameRng = createRng(seed ^ 0x51f15e);
+    const rules = resolveRules({mode,arena,seed,stage});
+    const legacy = rules.mode === "classic" || rules.mode === "daily";
+    const worldInfo = ARENA_INFO[rules.arena];
+    const style: EchoStyle = !legacy && Object.hasOwn(ECHO_STYLES,echoStyle) ? echoStyle : "classic";
+    const echoStyleColor = ECHO_STYLES[style].color;
+    const playerTrail = Number.isInteger(trailColor) && trailColor>=0 && trailColor<=0xffffff ? trailColor : 0x51deff;
+    const lowQuality = settingsRef.current.quality === "low";
+    const roundSeconds = rules.duration;
+    const timerText = (elapsed: number) => roundSeconds === null ? Math.floor(elapsed) : Math.max(0, Math.ceil(roundSeconds-elapsed));
+    const gameRng = createRng(rules.seed ^ 0x51f15e);
     const fxRng = createRng(seed ^ 0xa7c3e21);
 
     const initialize = async () => {
       const { Application, Container, Graphics } = await import("pixi.js");
       const pixi = new Application();
       await pixi.init({
-        antialias: true,
+        antialias: !lowQuality,
         autoDensity: true,
         background: "#05060b",
         preference: "webgl",
-        resolution: Math.min(window.devicePixelRatio || 1, 2),
+        resolution: lowQuality ? 1 : Math.min(window.devicePixelRatio || 1, 2),
         width: Math.max(1, host.clientWidth),
         height: Math.max(1, host.clientHeight),
       });
@@ -273,6 +323,9 @@ export default function EchoArenaGame({
       const playerCooldown = new Graphics();
       const flashGraphic = new Graphics();
       backgroundLayer.addChild(background);
+      const terrainGraphic = new Graphics();
+      const plateGraphic = new Graphics();
+      backgroundLayer.addChild(terrainGraphic, plateGraphic);
       entityLayer.addChild(playerGraphic, playerCooldown);
       overlayLayer.addChild(flashGraphic);
 
@@ -287,26 +340,26 @@ export default function EchoArenaGame({
         const contrast = settingsRef.current.highContrast;
         background.clear();
         background.rect(0, 0, WORLD_WIDTH, WORLD_HEIGHT).fill({
-          color: contrast ? 0x02050a : 0x070710,
+          color: contrast ? 0x02050a : worldInfo.background,
         });
 
         for (let x = 40; x < WORLD_WIDTH; x += 80) {
           background
             .moveTo(x, 0)
             .lineTo(x, WORLD_HEIGHT)
-            .stroke({ color: contrast ? 0x16304a : 0x111a2a, width: 1, alpha: 0.72 });
+            .stroke({ color: contrast ? 0x16304a : worldInfo.grid, width: 1, alpha: 0.72 });
         }
         for (let y = 40; y < WORLD_HEIGHT; y += 80) {
           background
             .moveTo(0, y)
             .lineTo(WORLD_WIDTH, y)
-            .stroke({ color: contrast ? 0x16304a : 0x111a2a, width: 1, alpha: 0.72 });
+            .stroke({ color: contrast ? 0x16304a : worldInfo.grid, width: 1, alpha: 0.72 });
         }
         background
           .circle(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 160)
-          .stroke({ color: 0x1b3152, width: 1, alpha: 0.5 })
+          .stroke({ color: worldInfo.ring, width: 1, alpha: 0.5 })
           .circle(WORLD_WIDTH / 2, WORLD_HEIGHT / 2, 265)
-          .stroke({ color: 0x1b3152, width: 1, alpha: 0.34 });
+          .stroke({ color: worldInfo.ring, width: 1, alpha: 0.34 });
         for (const star of stars) {
           background.circle(star.x, star.y, star.radius).fill({
             color: contrast ? 0x9defff : 0x43536c,
@@ -315,7 +368,7 @@ export default function EchoArenaGame({
         }
         background
           .roundRect(8, 8, WORLD_WIDTH - 16, WORLD_HEIGHT - 16, 20)
-          .stroke({ color: contrast ? 0x63eaff : 0x264361, width: contrast ? 3 : 2, alpha: 0.9 });
+          .stroke({ color: contrast ? 0x63eaff : worldInfo.border, width: contrast ? 3 : 2, alpha: 0.9 });
       };
       drawBackground();
 
@@ -335,7 +388,7 @@ export default function EchoArenaGame({
         vx: 0,
         vy: 0,
         angle: 0,
-        health: 100,
+        health: rules.initialHealth,
         invulnerable: 0,
         cooldown: 0,
       };
@@ -353,6 +406,26 @@ export default function EchoArenaGame({
         { x: player.x, y: player.y, angle: 0, t: 0 },
       ];
       const attackHistory: RecordingAttack[] = [];
+      const recorder = createRouteRecorder();
+      recorder.sample(0,player.x,player.y);
+      // Three independent targets. No enemy attacks in puzzle mode; only an
+      // echo's recorded pulse activates each plate.
+      const puzzleRng=createRng(rules.seed ^ 0x44877ac);
+      const plates=rules.puzzle ? [[185,170],[775,170],[480,457]].map(([x,y])=>({
+        x:x+(puzzleRng()-.5)*24,y:y+(puzzleRng()-.5)*24,lit:false
+      })) : [];
+      const drawPlates=()=>{
+        plateGraphic.clear();
+        for(const plate of plates){
+          plateGraphic.circle(plate.x,plate.y,36).fill({color:plate.lit?0x65efb0:0x9b6bff,alpha:plate.lit?.34:.12})
+            .stroke({color:plate.lit?0x8dffbd:0xc2a1ff,width:3})
+            .circle(plate.x,plate.y,10).fill({color:plate.lit?0x75ff9b:0x4c376d});
+        }
+      };
+      drawPlates();
+      const pendingTraps: (Point & { at:number; marker:Graphics })[]=[];
+      let build=initialBuild(),stats=buildStats(build);
+      let upgradeLevel=1, nextUpgradeAt=18, awaitingOffer:UpgradeOffer|null=null;
 
       const keys = new Set<string>();
       let pointerActive = false;
@@ -366,7 +439,9 @@ export default function EchoArenaGame({
       let comboTimer = 0;
       let echoesCreated = 0;
       let nextEchoAt = ECHO_SECONDS;
-      let nextBossAt = 47;
+      let bossIndex=0, nextSurvivalBossAt=300;
+      let bossKills=0, echoKills=0;
+      let padPressed=false;
       let enemySpawnTimer = 0.5;
       let hazardSpawnTimer = 7.5;
       let pickupSpawnTimer = 9;
@@ -378,15 +453,14 @@ export default function EchoArenaGame({
       let hitStop = 0;
       let enemyId = 0;
       let ended = false;
-      let bossSpawned = false;
-      let manuallyPaused = false;
+      let manuallyPaused = pauseRef.current;
       let visibilityPaused = document.hidden;
       let focusPaused = false;
       let portraitCamera = false;
       let cameraBaseX = 0;
       let cameraBaseY = 0;
 
-      const isPaused = () => manuallyPaused || visibilityPaused || focusPaused;
+      const isPaused = () => manuallyPaused || visibilityPaused || focusPaused || !!awaitingOffer;
 
       const getCameraTarget = (): Point => {
         const screenWidth = pixi.screen.width;
@@ -489,7 +563,7 @@ export default function EchoArenaGame({
         size: number,
         angle = fxRng() * Math.PI * 2,
       ) => {
-        if (particles.length >= (reducedMotion ? 90 : 220)) {
+        if (particles.length >= (lowQuality ? 65 : reducedMotion ? 90 : 220)) {
           const oldest = particles.shift();
           if (oldest) removeGraphic(oldest.graphic);
         }
@@ -510,7 +584,7 @@ export default function EchoArenaGame({
       };
 
       const burst = (x: number, y: number, color: number, count: number, speed = 150) => {
-        const adjustedCount = reducedMotion ? Math.ceil(count * 0.45) : count;
+        const adjustedCount = lowQuality || reducedMotion ? Math.ceil(count * 0.45) : count;
         for (let index = 0; index < adjustedCount; index += 1) {
           spawnParticle(
             x,
@@ -523,7 +597,7 @@ export default function EchoArenaGame({
         }
       };
 
-      const createPulseVisual = (x: number, y: number, echo: boolean) => {
+      const createPulseVisual = (x: number, y: number, echo: boolean, radius: number) => {
         const graphic = new Graphics();
         graphic.position.set(x, y);
         effectLayer.addChild(graphic);
@@ -532,7 +606,8 @@ export default function EchoArenaGame({
           y,
           age: 0,
           duration: echo ? 0.42 : 0.34,
-          maxRadius: echo ? ATTACK_RADIUS * 0.91 : ATTACK_RADIUS,
+          maxRadius: radius,
+          fromEcho: echo,
           graphic,
         });
       };
@@ -652,15 +727,15 @@ export default function EchoArenaGame({
               -enemy.radius * 0.92,
               -enemy.radius * 0.25,
             ])
-            .fill({ color: 0xd91f43 })
+            .fill({ color: legacy ? 0xd91f43 : bossInfo[enemy.bossId ?? "collector"].color })
             .stroke({ color: contrast ? 0xffffff : 0xff8aa1, width: 2.5 })
             .circle(0, 0, 9)
             .fill({ color: 0xffd35a });
         }
       };
 
-      const spawnEnemy = (forcedKind?: EnemyKind) => {
-        const difficulty = elapsed / ROUND_SECONDS;
+      const spawnEnemy = (forcedKind?: EnemyKind, bossId:BossId="collector") => {
+        const difficulty = legacy ? elapsed/60 : difficultyAt(elapsed,rules);
         const kind: EnemyKind =
           forcedKind ??
           (elapsed > 14 && gameRng() < 0.23 + difficulty * 0.17 ? "charger" : "hunter");
@@ -685,7 +760,7 @@ export default function EchoArenaGame({
         const radius = kind === "boss" ? 34 : kind === "charger" ? 16 : 13;
         const hp =
           kind === "boss"
-            ? 42
+            ? (legacy ? 42 : bossInfo[bossId].hp)
             : kind === "charger"
               ? 4 + Math.floor(difficulty * 2)
               : 2 + Math.floor(difficulty * 2);
@@ -698,9 +773,11 @@ export default function EchoArenaGame({
           x,
           y,
           kind,
+          bossId: kind==="boss" ? bossId : undefined,
+          attackIndex:0,
           state: "pursuit",
           radius,
-          speed: kind === "boss" ? 42 : kind === "charger" ? 80 : 66 + difficulty * 42,
+          speed: (kind === "boss" ? (legacy ? 42 : bossInfo[bossId].speed) : kind === "charger" ? 80 : 66 + difficulty * 42) * rules.speedScale,
           hp,
           maxHp: hp,
           knockX: 0,
@@ -718,7 +795,7 @@ export default function EchoArenaGame({
         enemies.push(enemy);
         burst(x, y, kind === "boss" ? 0xffd35a : 0xff3b55, kind === "boss" ? 26 : 8, 120);
         if (kind === "boss") {
-          bossSpawned = true;
+
           shakeAmount = Math.max(shakeAmount, 13);
           flashAmount = Math.max(flashAmount, 0.7);
           sfx("boss");
@@ -742,6 +819,8 @@ export default function EchoArenaGame({
         comboTimer = 2.7;
         score += reward * Math.max(1, Math.min(combo, 12)) + (fromEcho ? 45 : 0);
         kills += 1;
+        if(fromEcho)echoKills++;
+        if(boss)bossKills++;
         burst(enemy.x, enemy.y, boss ? 0xffd35a : 0xff4059, boss ? 35 : 13, boss ? 260 : 170);
         if (boss || gameRng() < 0.12) spawnPickup(enemy.x, enemy.y, boss ? "repair" : undefined);
         if (boss) {
@@ -758,7 +837,8 @@ export default function EchoArenaGame({
 
       const damagePlayer = (amount: number, cause: string) => {
         if (ended || player.invulnerable > 0) return;
-        player.health = Math.max(0, player.health - amount);
+        const shield=legacy?1:echoShield(style,player,echoes.map(e=>({x:e.graphic.position.x,y:e.graphic.position.y})));
+        player.health = Math.max(0, player.health - amount*rules.damageScale*stats.shieldScale*shield);
         player.invulnerable = 0.72;
         combo = 0;
         comboTimer = 0;
@@ -771,12 +851,27 @@ export default function EchoArenaGame({
         if (player.health <= 0) finish(false, cause);
       };
 
-      const doPulse = (x: number, y: number, fromEcho: boolean) => {
-        createPulseVisual(x, y, fromEcho);
+      const doPulse = (x: number, y: number, fromEcho: boolean, source?:Echo, secondary=false) => {
+        if(ended)return;
+        const synergy=fromEcho&&!legacy&&!!source&&echoSynergy({x,y},echoes.filter(e=>e!==source).map(e=>({x:e.graphic.position.x,y:e.graphic.position.y})))>1;
+        const mod=fromEcho?echoHit(style,synergy):{radiusScale:1,damageScale:1,trapDelay:0};
+        const radius = (fromEcho ? ATTACK_RADIUS * 0.91 : ATTACK_RADIUS)*mod.radiusScale*stats.radiusScale;
+        createPulseVisual(x, y, fromEcho,radius);
+        if(fromEcho&&mod.trapDelay>0&&!secondary&&pendingTraps.length<24){
+          const marker=new Graphics();
+          marker.circle(x,y,radius*.48).stroke({color:echoStyleColor,alpha:.65,width:2});
+          effectLayer.addChild(marker);
+          pendingTraps.push({x,y,at:elapsed+mod.trapDelay,marker});
+        }
+        if(fromEcho&&rules.puzzle){
+          for(const plate of plates)if(!plate.lit&&lengthSquared(x-plate.x,y-plate.y)<=(radius+15)**2){
+            plate.lit=true;score+=300;burst(plate.x,plate.y,0x75ff9b,16,130);drawPlates();
+          }
+          if(plates.every(p=>p.lit)){finish(true,"Все три плиты активированы импульсами эха");return;}
+        }
         burst(x, y, fromEcho ? 0x8b7cff : 0x5ff3ff, fromEcho ? 7 : 11, 110);
         if (fromEcho) sfx("echo");
 
-        const radius = fromEcho ? ATTACK_RADIUS * 0.91 : ATTACK_RADIUS;
         const radiusSquared = radius * radius;
         let connected = false;
         for (let index = enemies.length - 1; index >= 0; index -= 1) {
@@ -790,7 +885,7 @@ export default function EchoArenaGame({
           enemy.knockX += (dx / distance) * force;
           enemy.knockY += (dy / distance) * force;
           enemy.hitFlash = 0.11;
-          enemy.hp -= fromEcho ? 1.35 : 2.15;
+          enemy.hp -= fromEcho ? 1.35*mod.damageScale*stats.echoDamageScale : 2.15*stats.damageScale;
           if (enemy.hp <= 0) killEnemy(index, fromEcho);
         }
 
@@ -813,8 +908,9 @@ export default function EchoArenaGame({
 
       const triggerAttack = () => {
         if (ended || isPaused() || player.cooldown > 0) return;
-        player.cooldown = ATTACK_COOLDOWN;
+        player.cooldown = ATTACK_COOLDOWN*stats.cooldownScale;
         attackHistory.push({ t: elapsed, x: player.x, y: player.y });
+        recorder.sample(elapsed,player.x,player.y,true);
         doPulse(player.x, player.y, false);
         sfx("pulse");
       };
@@ -838,26 +934,29 @@ export default function EchoArenaGame({
           .filter((attack) => attack.t >= windowStart && attack.t <= elapsed)
           .map((attack) => ({ ...attack, t: clamp(attack.t - windowStart, 0, ECHO_SECONDS) }));
 
+        const prepared=prepareEcho(style,frames,attacks,ECHO_SECONDS);
+        const echoFrames=prepared.frames,echoAttacks=prepared.attacks;
+        if(echoes.length>=rules.echoCap){const oldest=echoes.shift();if(oldest){removeGraphic(oldest.graphic);removeGraphic(oldest.trace);}}
         const trace = new Graphics();
-        trace.moveTo(frames[0].x, frames[0].y);
-        for (let index = 1; index < frames.length; index += 2) {
-          trace.lineTo(frames[index].x, frames[index].y);
+        trace.moveTo(echoFrames[0].x, echoFrames[0].y);
+        for (let index = 1; index < echoFrames.length; index += 2) {
+          trace.lineTo(echoFrames[index].x, echoFrames[index].y);
         }
-        trace.stroke({ color: 0x786bff, width: 2, alpha: 0.16 });
+        trace.stroke({ color: legacy?0x786bff:echoStyleColor, width: 2, alpha: legacy?.16:.28 });
         traceLayer.addChild(trace);
 
         const graphic = new Graphics();
         graphic
           .circle(0, 0, PLAYER_RADIUS + 3)
-          .fill({ color: 0x766bff, alpha: 0.18 })
-          .stroke({ color: 0xa59cff, width: 2, alpha: 0.72 })
+          .fill({ color: legacy?0x766bff:echoStyleColor, alpha: 0.18 })
+          .stroke({ color: legacy?0xa59cff:echoStyleColor, width: 2, alpha: 0.72 })
           .circle(0, 0, 6)
           .fill({ color: 0x9ef7ff, alpha: 0.62 });
         graphic.alpha = 0.74;
-        const first = frames[0];
+        const first = echoFrames[0];
         graphic.position.set(first.x, first.y);
         entityLayer.addChild(graphic);
-        echoes.push({ age: 0, frames, attacks, graphic, trace });
+        echoes.push({ age: 0, frames:echoFrames, attacks:echoAttacks, graphic, trace });
         echoesCreated += 1;
         burst(first.x, first.y, 0x8d83ff, 18, 135);
         flashAmount = Math.max(flashAmount, 0.24);
@@ -877,6 +976,7 @@ export default function EchoArenaGame({
       function finish(won: boolean, cause: string) {
         if (ended) return;
         ended = true;
+        awaitingOffer=null;offerRef.current?.(null);
         if (won) {
           score += Math.round(player.health * 18 + 1500);
           sfx("win");
@@ -885,22 +985,26 @@ export default function EchoArenaGame({
         }
         const result: GameResult = {
           score: Math.round(score),
-          survived: Math.min(ROUND_SECONDS, Math.round(elapsed * 10) / 10),
+          survived: Math.min(roundSeconds??elapsed, Math.round(elapsed * 10) / 10),
           enemies: kills,
           maxCombo,
           echoes: echoesCreated,
           cause,
           title: getTitle(won),
-          won,
+          won,mode:rules.mode,arena:rules.arena,stage:rules.stage,bossKills,echoKills,
+          replay:(recorder.sample(elapsed,player.x,player.y),recorder.finish()),
         };
         hudRef.current?.({
           score: result.score,
-          timeLeft: Math.max(0, Math.ceil(ROUND_SECONDS - elapsed)),
+          timeLeft: timerText(elapsed),
           health: Math.round(player.health),
           combo,
           echoes: echoes.length,
           echoCountdown: 0,
           boss: enemies.some((enemy) => enemy.kind === "boss"),
+          bossName: enemies.some(enemy=>enemy.kind==="boss")?bossInfo[enemies.find(enemy=>enemy.kind==="boss")?.bossId??"collector"].name:undefined,
+          elapsed: Math.round(elapsed*10)/10, echoCap:rules.echoCap,bossKills,
+          objective:rules.puzzle?`Активировано ${plates.filter(p=>p.lit).length}/3`:rules.bossGoal?`Боссы ${bossKills}/${rules.bossGoal}`:undefined,
         });
         queueMicrotask(() => gameOverRef.current(result));
       }
@@ -908,12 +1012,15 @@ export default function EchoArenaGame({
       const emitHud = () => {
         hudRef.current?.({
           score: Math.round(score),
-          timeLeft: Math.max(0, Math.ceil(ROUND_SECONDS - elapsed)),
+          timeLeft: timerText(elapsed),
           health: Math.round(player.health),
           combo,
           echoes: echoes.length,
           echoCountdown: Math.max(0, Math.ceil(nextEchoAt - elapsed)),
           boss: enemies.some((enemy) => enemy.kind === "boss"),
+          bossName: enemies.some(enemy=>enemy.kind==="boss")?bossInfo[enemies.find(enemy=>enemy.kind==="boss")?.bossId??"collector"].name:undefined,
+          elapsed: Math.round(elapsed*10)/10, echoCap:rules.echoCap,bossKills,
+          objective:rules.puzzle?`Активировано ${plates.filter(p=>p.lit).length}/3`:rules.bossGoal?`Боссы ${bossKills}/${rules.bossGoal}`:undefined,
         });
       };
 
@@ -1015,6 +1122,17 @@ export default function EchoArenaGame({
         }
       };
 
+      const onUpgrade = (event:Event)=>{
+        const selection=(event as CustomEvent<{level:number;id:UpgradeId}>).detail;
+        if(ended||!awaitingOffer||!selection||selection.level!==awaitingOffer.level||!awaitingOffer.choices.includes(selection.id))return;
+        const before=stats.healthHeal;
+        build=applyUpgrade(build,selection.id);stats=buildStats(build);
+        player.health=Math.min(rules.initialHealth,player.health+Math.max(0,stats.healthHeal-before));
+        awaitingOffer=null;offerRef.current?.(null);emitHud();
+      };
+      const onEnd=()=>{if(!ended)finish(false,rules.mode==="zen"?"Тренировка завершена":"Забег завершён игроком");};
+      window.addEventListener("echo-arena-upgrade",onUpgrade);
+      window.addEventListener("echo-arena-end",onEnd);
       window.addEventListener("keydown", onKeyDown, { passive: false });
       window.addEventListener("keyup", onKeyUp);
       window.addEventListener("blur", onWindowBlur);
@@ -1066,22 +1184,39 @@ export default function EchoArenaGame({
           }
         }
 
+        if(settingsRef.current.gamepad!==false&&navigator.getGamepads){
+          try{
+            const pad=Array.from(navigator.getGamepads()).find(p=>!!p?.connected);
+            if(pad){
+              const ax=pad.axes[0]||0,ay=pad.axes[1]||0;
+              if(!inputX&&!inputY){inputX=Math.abs(ax)>.15?ax:0;inputY=Math.abs(ay)>.15?ay:0;}
+              const pressed=!!pad.buttons[0]?.pressed;
+              if(pressed&&!padPressed)triggerAttack();
+              padPressed=pressed;
+            }else padPressed=false;
+          }catch{padPressed=false;}
+        }
         const magnitude = Math.hypot(inputX, inputY);
         if (magnitude > 1) {
           inputX /= magnitude;
           inputY /= magnitude;
         }
-        const smoothing = Math.min(1, dt * 13);
-        player.vx += (inputX * PLAYER_SPEED - player.vx) * smoothing;
-        player.vy += (inputY * PLAYER_SPEED - player.vy) * smoothing;
+        const smoothing = Math.min(1, dt * 13 * worldInfo.friction);
+        const speed=PLAYER_SPEED*worldInfo.speedScale*stats.speedScale;
+        player.vx += (inputX * speed - player.vx) * smoothing;
+        player.vy += (inputY * speed - player.vy) * smoothing;
+        if(!legacy&&rules.arena==="space"&&!rules.noEnemies&&Math.floor(elapsed/8)%2===1){
+          const dx=WORLD_WIDTH/2-player.x,dy=WORLD_HEIGHT/2-player.y,d=Math.max(1,Math.hypot(dx,dy));
+          player.vx+=dx/d*dt*100;player.vy+=dy/d*dt*100;
+        }
         if (magnitude === 0) {
-          player.vx *= Math.max(0, 1 - dt * 7);
-          player.vy *= Math.max(0, 1 - dt * 7);
+          player.vx *= Math.max(0, 1 - dt * 7 * worldInfo.friction);
+          player.vy *= Math.max(0, 1 - dt * 7 * worldInfo.friction);
         }
 
         player.x += player.vx * dt;
         player.y += player.vy * dt;
-        const padding = PLAYER_RADIUS + 15;
+        const padding = PLAYER_RADIUS + 15 + (rules.arena==="void"&&!rules.noEnemies?Math.min(76,elapsed*.8):0);
         if (player.x < padding || player.x > WORLD_WIDTH - padding) player.vx *= -0.22;
         if (player.y < padding || player.y > WORLD_HEIGHT - padding) player.vy *= -0.22;
         player.x = clamp(player.x, padding, WORLD_WIDTH - padding);
@@ -1098,7 +1233,7 @@ export default function EchoArenaGame({
         playerCooldown.position.set(player.x, player.y);
         playerCooldown.clear();
         if (player.cooldown > 0) {
-          const progress = 1 - player.cooldown / ATTACK_COOLDOWN;
+          const progress = 1 - player.cooldown / (ATTACK_COOLDOWN*stats.cooldownScale);
           playerCooldown
             .arc(0, 0, PLAYER_RADIUS + 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress)
             .stroke({ color: 0x66efff, width: 2.5, alpha: 0.72 });
@@ -1117,7 +1252,7 @@ export default function EchoArenaGame({
           spawnParticle(
             player.x - Math.cos(player.angle) * 12,
             player.y - Math.sin(player.angle) * 12,
-            0x51deff,
+            playerTrail,
             18,
             reducedMotion ? 0.16 : 0.3,
             2.5 + fxRng() * 2,
@@ -1143,11 +1278,11 @@ export default function EchoArenaGame({
           const firstLoop = Math.floor(previousAge / ECHO_SECONDS);
           const finalLoop = Math.floor(echo.age / ECHO_SECONDS);
           for (let loop = firstLoop; loop <= finalLoop; loop += 1) {
-            const low = loop === firstLoop ? previousAge - loop * ECHO_SECONDS : -0.001;
+            const low = loop === firstLoop ? (style==="reverse" && previousAge===0 ? -0.001:previousAge-loop*ECHO_SECONDS) : -0.001;
             const high = loop === finalLoop ? echo.age - loop * ECHO_SECONDS : ECHO_SECONDS;
             for (const attack of echo.attacks) {
               if (attack.t > low && attack.t <= high) {
-                doPulse(attack.x, attack.y, true);
+                doPulse(attack.x, attack.y, true,echo);
               }
             }
           }
@@ -1213,7 +1348,7 @@ export default function EchoArenaGame({
             moveY = dy / distance;
           }
 
-          if (enemy.kind === "boss" && enemy.attackTimer <= 0) {
+          if (enemy.kind === "boss" && enemy.attackTimer <= 0 && legacy) {
             const predictedX = clamp(player.x + player.vx * 0.42, 65, WORLD_WIDTH - 65);
             const predictedY = clamp(player.y + player.vy * 0.42, 65, WORLD_HEIGHT - 65);
             spawnHazard(predictedX, predictedY, 66, 0.95);
@@ -1230,6 +1365,17 @@ export default function EchoArenaGame({
               spawnProjectile(enemy.x, enemy.y, baseAngle + shot * 0.18, 152 + elapsed * 0.7);
             }
             enemy.attackTimer = Math.max(1.45, 2.5 - elapsed * 0.014);
+          } else if(enemy.kind==="boss"&&enemy.attackTimer<=0){
+            const plan=bossActions(enemy.bossId??"collector",{x:enemy.x,y:enemy.y,playerX:player.x,playerY:player.y,vx:player.vx,vy:player.vy,elapsed,attackIndex:enemy.attackIndex++});
+            for(const h of plan.hazards)spawnHazard(h.x,h.y,h.radius,h.warmup);
+            for(const shot of plan.shots)spawnProjectile(enemy.x,enemy.y,shot.angle,shot.speed);
+            if(plan.drainEcho&&plan.hazards[0]){const h=plan.hazards[0];enemy.drain={x:h.x,y:h.y,radius:h.radius,at:elapsed+h.warmup};}
+            enemy.attackTimer=plan.next;
+          }
+          if(enemy.drain&&elapsed>=enemy.drain.at){
+            const zone=enemy.drain;enemy.drain=undefined;
+            const index=echoes.findIndex(e=>lengthSquared(e.graphic.position.x-zone.x,e.graphic.position.y-zone.y)<=zone.radius**2);
+            if(index>=0){const removed=echoes.splice(index,1)[0];burst(removed.graphic.position.x,removed.graphic.position.y,0xff758c,20,110);removeGraphic(removed.graphic);removeGraphic(removed.trace);}
           }
 
           const pursuitScale = enemy.kind === "boss" ? 1 : enemy.state === "pursuit" ? 1 : 0;
@@ -1338,7 +1484,7 @@ export default function EchoArenaGame({
           pickup.graphic.scale.set(scale);
           pickup.graphic.alpha = pickup.life < 2 ? 0.4 + (Math.floor(pickup.age * 10) % 2) * 0.5 : 1;
           if (lengthSquared(player.x - pickup.x, player.y - pickup.y) <= 29 ** 2) {
-            if (pickup.kind === "repair") player.health = Math.min(100, player.health + 18);
+            if (pickup.kind === "repair") player.health = Math.min(rules.initialHealth, player.health + 18);
             else player.cooldown = 0;
             score += pickup.kind === "repair" ? 120 : 170;
             burst(pickup.x, pickup.y, pickup.kind === "repair" ? 0x74ff9a : 0xffdc63, 16, 150);
@@ -1378,7 +1524,7 @@ export default function EchoArenaGame({
           const radius = pulse.maxRadius * (1 - (1 - progress) ** 3);
           pulse.graphic.clear();
           pulse.graphic.circle(0, 0, radius).stroke({
-            color: pulse.maxRadius < ATTACK_RADIUS ? 0x9185ff : 0x72f4ff,
+            color: pulse.fromEcho ? echoStyleColor : 0x72f4ff,
             width: 5 - progress * 3.5,
             alpha: (1 - progress) * 0.8,
           });
@@ -1403,7 +1549,24 @@ export default function EchoArenaGame({
         if (!ended) {
           elapsed += rawDt;
           updatePlayer(rawDt);
+          // Optional moving solid barriers in the city; never used in Classic,
+          // puzzle or Zen. Resolve overlaps by the nearest side.
+          terrainGraphic.clear();
+          if(rules.arena==="city"&&!rules.noEnemies){
+            for(const box of [{x:300+Math.sin(elapsed*.55)*65,y:210,w:90,h:34},{x:600+Math.cos(elapsed*.52)*65,y:365,w:90,h:34}]){
+              terrainGraphic.roundRect(box.x,box.y,box.w,box.h,6).fill({color:0x34264f,alpha:.8}).stroke({color:0xa78df4,width:2});
+              const left=box.x-PLAYER_RADIUS,right=box.x+box.w+PLAYER_RADIUS,top=box.y-PLAYER_RADIUS,bottom=box.y+box.h+PLAYER_RADIUS;
+              if(player.x>left&&player.x<right&&player.y>top&&player.y<bottom){
+                const distances=[player.x-left,right-player.x,player.y-top,bottom-player.y];const side=distances.indexOf(Math.min(...distances));
+                if(side===0){player.x=left;player.vx=0;}else if(side===1){player.x=right;player.vx=0;}else if(side===2){player.y=top;player.vy=0;}else{player.y=bottom;player.vy=0;}
+                playerGraphic.position.set(player.x,player.y);playerCooldown.position.set(player.x,player.y);
+              }
+            }
+          }
+          if(rules.arena==="void"&&!rules.noEnemies){const inset=Math.min(76,elapsed*.8);terrainGraphic.roundRect(15+inset,15+inset,WORLD_WIDTH-30-inset*2,WORLD_HEIGHT-30-inset*2,16).stroke({color:0xca5ded,width:2,alpha:.7});}
+          if(rules.arena==="space"&&!rules.noEnemies&&Math.floor(elapsed/8)%2===1)terrainGraphic.circle(WORLD_WIDTH/2,WORLD_HEIGHT/2,125).stroke({color:0x8e84f7,width:3,alpha:.8});
 
+          recorder.sample(elapsed,player.x,player.y);
           historyTimer -= rawDt;
           if (historyTimer <= 0) {
             historyTimer += 0.05;
@@ -1421,27 +1584,28 @@ export default function EchoArenaGame({
             attackHistory.shift();
           }
 
-          while (elapsed >= nextEchoAt && nextEchoAt <= ROUND_SECONDS) {
+          while (elapsed >= nextEchoAt && (roundSeconds===null||nextEchoAt<=roundSeconds)) {
             createEcho();
             nextEchoAt += ECHO_SECONDS;
           }
 
           enemySpawnTimer -= rawDt;
-          const enemyCap = 20 + Math.floor(elapsed * 0.42);
-          if (enemySpawnTimer <= 0 && enemies.length < enemyCap) {
+          const enemyCap = Math.min(rules.enemyCap,20 + Math.floor(elapsed * 0.42));
+          if (rules.spawnScale>0 && enemySpawnTimer <= 0 && enemies.length < enemyCap) {
             spawnEnemy();
-            const difficulty = elapsed / ROUND_SECONDS;
-            enemySpawnTimer = Math.max(0.34, 1.08 - difficulty * 0.7) * (0.82 + gameRng() * 0.35);
+            const difficulty = legacy ? elapsed/60 : difficultyAt(elapsed,rules);
+            enemySpawnTimer = Math.max(0.34, 1.08 - difficulty * 0.7) * (0.82 + gameRng() * 0.35) / rules.spawnScale;
             if (elapsed > 40 && gameRng() < 0.17 && enemies.length < enemyCap - 1) spawnEnemy();
           }
-
-          if (!bossSpawned && elapsed >= nextBossAt) {
-            spawnEnemy("boss");
-            nextBossAt = Number.POSITIVE_INFINITY;
+          const bossAlive=enemies.some(enemy=>enemy.kind==="boss");
+          const nextBoss=rules.bosses[bossIndex];
+          if(!bossAlive&&nextBoss&&elapsed>=nextBoss.at){spawnEnemy("boss",nextBoss.id);bossIndex++;}
+          else if(!bossAlive&&rules.mode==="survival"&&!nextBoss&&elapsed>=nextSurvivalBossAt){
+            const ids:BossId[]=["collector","chronos","devourer","paradox"];spawnEnemy("boss",ids[bossIndex++%ids.length]);nextSurvivalBossAt=elapsed+70;
           }
 
           hazardSpawnTimer -= rawDt;
-          if (elapsed > 8 && hazardSpawnTimer <= 0) {
+          if (rules.hazardScale>0 && elapsed > 8 && hazardSpawnTimer <= 0) {
             const radius = 44 + gameRng() * 28;
             spawnHazard(
               radius + 22 + gameRng() * (WORLD_WIDTH - radius * 2 - 44),
@@ -1449,11 +1613,11 @@ export default function EchoArenaGame({
               radius,
               Math.max(0.78, 1.28 - elapsed * 0.006),
             );
-            hazardSpawnTimer = Math.max(1.7, 3.9 - elapsed * 0.038) * (0.85 + gameRng() * 0.3);
+            hazardSpawnTimer = Math.max(1.7, 3.9 - elapsed * 0.038) * (0.85 + gameRng() * 0.3) / rules.hazardScale;
           }
 
           pickupSpawnTimer -= rawDt;
-          if (pickupSpawnTimer <= 0) {
+          if (!rules.noEnemies && pickupSpawnTimer <= 0) {
             spawnPickup(80 + gameRng() * (WORLD_WIDTH - 160), 70 + gameRng() * (WORLD_HEIGHT - 140));
             pickupSpawnTimer = 7.5 + gameRng() * 4.5;
           }
@@ -1464,13 +1628,25 @@ export default function EchoArenaGame({
           }
 
           updateEchoes(rawDt);
-          updateEnemies(rawDt);
+          for(let index=pendingTraps.length-1;index>=0;index--){
+            const trap=pendingTraps[index];
+            if(elapsed>=trap.at){pendingTraps.splice(index,1);removeGraphic(trap.marker);doPulse(trap.x,trap.y,true,undefined,true);}
+          }
+          if(!ended)updateEnemies(rawDt);
           updateHazards(rawDt);
           updateProjectiles(rawDt);
           updatePickups(rawDt);
           updateEffects(rawDt);
 
-          if (elapsed >= ROUND_SECONDS) finish(true, "Выдержал полный цикл арены");
+          if(!ended&&rules.bossGoal>0&&bossKills>=rules.bossGoal)finish(true,"Все боссы повержены");
+          if(!ended&&roundSeconds!==null&&elapsed>=roundSeconds){
+            const success=!rules.puzzle&&bossKills>=rules.bossGoal&&kills>=rules.killGoal;
+            finish(success,success?"Выдержал полный цикл арены":rules.puzzle?"Не все плиты активированы":"Цель забега не достигнута");
+          }
+          if(!ended&&rules.upgrades&&elapsed>=nextUpgradeAt){
+            const offer=upgradeOffer(rules.seed,upgradeLevel++,build);nextUpgradeAt+=18;
+            if(offer){awaitingOffer=offer;keys.clear();pointerActive=false;pointerId=-1;if(audioContext?.state==="running")void audioContext.suspend();offerRef.current?.(offer);}
+          }
 
           hudTimer -= rawDt;
           if (hudTimer <= 0) {
@@ -1532,6 +1708,8 @@ export default function EchoArenaGame({
         window.removeEventListener("keyup", onKeyUp);
         window.removeEventListener("blur", onWindowBlur);
         window.removeEventListener("focus", onWindowFocus);
+        window.removeEventListener("echo-arena-upgrade",onUpgrade);
+        window.removeEventListener("echo-arena-end",onEnd);
         window.removeEventListener(ECHO_ARENA_ACTION_EVENT, onExternalAction);
         window.removeEventListener(ECHO_ARENA_PAUSE_EVENT, onExternalPause);
         document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -1562,14 +1740,14 @@ export default function EchoArenaGame({
       }
       host.replaceChildren();
     };
-  }, [seed]);
+  }, [seed,mode,arena,stage,echoStyle,trailColor]);
 
   return (
     <div
       ref={mountRef}
       role="application"
       tabIndex={0}
-      aria-label="Эхо-Арена. Двигайтесь клавишами WASD, стрелками или перетаскиванием. Пробел или касание создаёт импульс. Выживайте 60 секунд; каждые шесть секунд появляется эхо ваших действий."
+      aria-label="Echo Arena Paradox. Двигайтесь WASD, стрелками, геймпадом или перетаскиванием. Пробел либо касание создаёт импульс. Каждые шесть секунд появляется эхо ваших действий."
       style={{
         width: "100%",
         height: "100%",

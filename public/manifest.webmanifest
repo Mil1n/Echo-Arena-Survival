@@ -1,7 +1,7 @@
 {
-  "name": "ЭХО-АРЕНА",
+  "name": "ЭХО-АРЕНА: PARADOX",
   "short_name": "ЭХО",
-  "description": "Переживи своё прошлое в 60-секундной survival-арене.",
+  "description": "Девять режимов, шесть миров и эхо твоих прошлых действий.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -9,7 +9,10 @@
   "background_color": "#07050d",
   "theme_color": "#07050d",
   "lang": "ru",
-  "categories": ["games", "entertainment"],
+  "categories": [
+    "games",
+    "entertainment"
+  ],
   "icons": [
     {
       "src": "/icon-192.png",

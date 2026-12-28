@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import "./globals.css";
+import "./paradox-ui.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -20,7 +21,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const origin = `${protocol}://${host}`;
   const title = "ЭХО-АРЕНА — переживи своё прошлое";
   const description =
-    "Быстрая браузерная survival-арена, где каждые 6 секунд оживает эхо твоих движений и атак.";
+    "Браузерная арена с эхо твоих движений, девятью режимами и локальной коллекцией.";
 
   return {
     metadataBase: new URL(origin),
