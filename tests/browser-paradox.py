@@ -1,4 +1,5 @@
 """Actual production-rendered game + WebGL, using a local test-only Worker adapter."""
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -17,15 +18,22 @@ class ParadoxBrowser(unittest.TestCase):
                 cls.origin="http://127.0.0.1:"+line.split()[1];break
         else: raise RuntimeError("Local fixture did not start")
         cls.pw=sync_playwright().start()
-        cls.browser=cls.pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or None,
-          args=["--enable-unsafe-swiftshader","--use-angle=swiftshader"])
+        # Use full Chromium's headless browser, not the separate headless
+        # shell; CI software WebGL needs a foreground compositor.
+        executable=os.getenv("CHROMIUM")
+        cls.browser=cls.pw.chromium.launch(
+          **({"executable_path": executable} if executable else {"channel":"chromium"}),
+          args=["--enable-unsafe-swiftshader","--use-angle=swiftshader",
+                "--disable-backgrounding-occluded-windows","--disable-renderer-backgrounding",
+                "--disable-background-timer-throttling"])
     @classmethod
     def tearDownClass(cls):
         cls.browser.close();cls.pw.stop()
         cls.server.terminate();cls.server.wait(timeout=10);cls.server.stdout.close()
     def setUp(self):
         self.errors=[]
-        self.page=self.browser.new_page(viewport={"width":1440,"height":920},reduced_motion="reduce",service_workers="allow")
+        self.page=self.browser.new_page(viewport={"width":1100,"height":760},reduced_motion="reduce",service_workers="allow")
+        self.page.bring_to_front()
         self.page.set_default_timeout(10000)
         self.page.on("pageerror",lambda e:self.errors.append(str(e)))
         self.page.on("console",lambda m:self.errors.append(m.text) if m.type=="error" and "Echo Arena failed to initialize" in m.text else None)
@@ -41,6 +49,12 @@ class ParadoxBrowser(unittest.TestCase):
     def start(self):
         self.page.locator(".paradox-launch .primary-button").click()
         expect(self.page.locator("canvas")).to_be_visible(timeout=20000)
+        self.page.bring_to_front()
+        # A visible canvas alone does not establish that the simulation runs.
+        initial=self.tick()
+        self.page.wait_for_function(
+          "initial => Number(document.querySelector('.hud-time strong').textContent) !== initial",
+          arg=initial,timeout=45000)
     def tick(self):
         return float(self.page.locator(".hud-time strong").inner_text())
     def move(self,x,y,seconds):
@@ -50,7 +64,11 @@ class ParadoxBrowser(unittest.TestCase):
         target_x=box["x"]+(box["width"]-960*scale)/2+x*scale
         target_y=box["y"]+(box["height"]-600*scale)/2+y*scale
         p.mouse.move(target_x,target_y);p.mouse.down()
-        p.wait_for_timeout(int(seconds*1000));p.mouse.up()
+        initial=self.tick()
+        p.wait_for_function(
+          "target => Number(document.querySelector('.hud-time strong').textContent) <= target || !!document.querySelector('.result-overlay')",
+          arg=initial-math.ceil(seconds)-1,timeout=60000)
+        p.mouse.up()
         # Explicit pulse after moving to the target; no mutation or test cheats.
         p.keyboard.press("Space")
     def test_puzzle_win_real_route(self):
@@ -60,7 +78,7 @@ class ParadoxBrowser(unittest.TestCase):
         self.move(185,170,1.9)
         self.move(775,170,3.0)
         self.move(480,457,2.4)
-        expect(p.locator(".result-overlay")).to_be_visible(timeout=35000)
+        expect(p.locator(".result-overlay")).to_be_visible(timeout=120000)
         expect(p.locator(".result-cause")).to_contain_text("Все три плиты")
         self.assertTrue(p.locator(".echo-replay").count() or p.get_by_text("Тепловая карта",exact=False).count())
         self.assertTrue(p.evaluate("JSON.parse(localStorage.getItem('echo-arena-paradox-v1')).puzzleWon"))
@@ -71,7 +89,7 @@ class ParadoxBrowser(unittest.TestCase):
         self.start()
         # Follow a route around the arena while actually pulsing, until the
         # first level-up interrupts the loop.
-        for _ in range(56):
+        for _ in range(180):
             if p.locator(".paradox-upgrade-dialog").count():break
             if p.locator(".result-overlay").is_visible():self.fail("Roguelike ended before the first offer")
             direction=("d","s","a","w")[_%4]
@@ -84,13 +102,12 @@ class ParadoxBrowser(unittest.TestCase):
         self.assertEqual(self.tick(),before)
         modal.get_by_role("button").first.click()
         expect(modal).not_to_be_visible()
-        p.wait_for_timeout(1200)
-        self.assertLess(self.tick(),before)
+        p.wait_for_function("before => Number(document.querySelector('.hud-time strong').textContent) < before",arg=before,timeout=45000)
     def test_bossrush_spawns_named_boss(self):
         p=self.page
         self.mode("Битва с боссами")
         self.start()
-        expect(p.locator(".boss-alert")).to_be_visible(timeout=16000)
+        expect(p.locator(".boss-alert")).to_be_visible(timeout=90000)
         expect(p.locator(".boss-alert")).to_contain_text("Сборщик",ignore_case=True)
         expect(p.locator(".paradox-objective")).to_contain_text("0/3")
         p.keyboard.press("Escape")
@@ -109,7 +126,8 @@ class ParadoxBrowser(unittest.TestCase):
         p.reload(wait_until="domcontentloaded")
         expect(p.get_by_role("button",name="ВОЙТИ В ЭХО")).to_be_enabled(timeout=15000)
         self.mode("Дзен");self.start()
-        before=self.tick();p.wait_for_timeout(1500);self.assertGreater(self.tick(),before)
+        before=self.tick()
+        p.wait_for_function("before => Number(document.querySelector('.hud-time strong').textContent) > before",arg=before,timeout=45000)
 
     def test_mobile_zen_pause_and_legacy_storage(self):
         p=self.page
