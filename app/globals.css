@@ -871,3 +871,5 @@ h1 span {
 .recent-runs summary { cursor:pointer; letter-spacing:.08em; }
 .recent-runs ol { display:grid; gap:.35rem; padding-left:1.75rem; margin:.65rem 0 0; }
 .recent-runs li span { margin-right:.75rem; }
+
+.arena-picker input{display:block;width:100%;margin:8px 0;padding:10px;color:inherit;background:#091322;border:1px solid currentColor}.arena-code-actions{display:flex;flex-wrap:wrap;gap:8px}.arena-picker p{font-size:.85rem}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { GameResult, GameSettings } from "./components/EchoArenaGame";
-import { emptyProgress, normalizeProgress, recordRun, dayKey } from "./progress";
+import { emptyProgress, normalizeProgress, recordRun, dayKey, encodeSeed, decodeSeed } from "./progress";
 import type { Progress } from "./progress";
 
 const EchoArenaGame = dynamic(() => import("./components/EchoArenaGame"), {
@@ -107,6 +107,9 @@ export default function Home() {
   const [toast, setToast] = useState("");
   const [ready, setReady] = useState(false);
   const [challengeScore, setChallengeScore] = useState(0);
+  const [arenaCode,setArenaCode]=useState("");
+  const [codeError,setCodeError]=useState("");
+  const selectArena=(value:number,score=0)=>{setSeed(value);setChallengeScore(score);setArenaCode(encodeSeed(value));setCodeError("");};
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -184,7 +187,7 @@ export default function Home() {
       setScreen("result");
 
       setProgress((current) => {
-        const next = recordRun(current, nextResult, seed === dailySeed());
+        const next = recordRun(current, nextResult, seed === dailySeed(),new Date(),seed);
         try {
           window.localStorage.setItem(
             "echo-arena-progress-v1",
@@ -297,7 +300,7 @@ export default function Home() {
             <div className="hero-copy">
               <div className="eyebrow">
                 <span className="live-dot" />
-                {isDaily ? "АРЕНА ДНЯ" : "ВЫЗОВ ДРУГА"} · SEED {seed % 10000}
+                {isDaily ? "АРЕНА ДНЯ" : challengeScore>0 ? "ВЫЗОВ" : "ВЫБРАННАЯ АРЕНА"} · SEED {seed % 10000}
               </div>
               <h1 id="game-title">
                 ПЕРЕЖИВИ
@@ -315,6 +318,17 @@ export default function Home() {
                 </div>
               ) : null}
 
+              <details className="recent-runs arena-picker">
+                <summary>ПРОЦЕДУРНЫЙ КОНСТРУКТОР · {encodeSeed(seed || 1)}</summary>
+                <p>Один код воспроизводит тот же seed арены. Действия игрока не записываются.</p>
+                <label>Код арены<input value={arenaCode} onChange={event=>setArenaCode(event.target.value)} placeholder="ECHO/1:..." maxLength={14}/></label>
+                <div className="arena-code-actions">
+                  <button type="button" className="secondary-button" onClick={()=>{try{selectArena(decodeSeed(arenaCode.trim()));}catch(error){setCodeError((error as Error).message);}}}>ЗАГРУЗИТЬ</button>
+                  <button type="button" className="secondary-button" onClick={()=>{const number=crypto.getRandomValues(new Uint32Array(1))[0]||1;selectArena(number);}}>НОВАЯ СЛУЧАЙНАЯ</button>
+                  <button type="button" className="secondary-button" onClick={()=>setArenaCode(encodeSeed(seed||1))}>ПОКАЗАТЬ КОД</button>
+                </div>
+                {codeError?<p role="alert">{codeError}</p>:null}
+              </details>
               <div className="intro-actions">
                 {!isDaily ? <button className="secondary-button" type="button" onClick={() => {setSeed(dailySeed()); setChallengeScore(0);}}>АРЕНА ДНЯ</button> : null}
                 <button className="primary-button" type="button" onClick={startRun}>
@@ -354,7 +368,7 @@ export default function Home() {
             <span className="best-score">ЛИЧНЫЙ РЕКОРД · {formatScore(progress.best)}</span>
             <span className="best-score">СЕГОДНЯ · {formatScore(progress.dailyDay === dayKey() ? progress.dailyBest : 0)}</span>
           </footer>
-          {progress.recent.length ? <details className="recent-runs"><summary>ПОСЛЕДНИЕ ЗАБЕГИ · {progress.attempts}</summary><ol>{[...progress.recent].reverse().map((run, index) => <li key={index}><span>{run.day} · {run.daily ? "Арена дня" : "Вызов"}</span><strong>{formatScore(run.score)} · {run.won ? "победа" : `${run.survived}с`}</strong></li>)}</ol></details> : null}
+          {progress.recent.length ? <details className="recent-runs"><summary>ПОСЛЕДНИЕ ЗАБЕГИ · {progress.attempts}</summary><ol>{[...progress.recent].reverse().map((run, index) => <li key={index}><span>{run.day} · {run.daily ? "Арена дня" : "Вызов"}</span><strong>{formatScore(run.score)} · {run.won ? "победа" : `${run.survived}с`}</strong>{run.seed?<button type="button" className="secondary-button" onClick={()=>selectArena(run.seed!,run.score)}>ПОВТОРИТЬ</button>:null}</li>)}</ol></details> : null}
         </section>
       ) : (
         <section className={`game-screen ${screen === "result" ? "is-ended" : ""}`}>

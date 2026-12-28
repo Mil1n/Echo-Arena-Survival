@@ -15,3 +15,6 @@ test('daily best rolls over by UTC and excludes challenge runs, history bounded'
  for(let i=0;i<10;i++)p=recordRun(p,{score:i,won:false,survived:12},true,new Date('2026-12-28'));
  assert.equal(p.recent.length,8);assert.equal(p.dailyBest,9);
 });
+
+import {encodeSeed,decodeSeed} from '../app/progress.ts';
+test('seed codes round trip and recent history preserves replayable seed',()=>{for(const n of [1,123456789,4294967295])assert.equal(decodeSeed(encodeSeed(n)),n);assert.throws(()=>decodeSeed('ECHO/1:0'));assert.throws(()=>decodeSeed('invalid'));const date=new Date('2026-12-27');let p=recordRun(normalizeProgress({},date),{score:10,won:false,survived:12},false,date,900);assert.equal(normalizeProgress(p,date).recent[0].seed,900);});
