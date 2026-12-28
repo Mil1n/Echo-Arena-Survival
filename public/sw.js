@@ -1,7 +1,7 @@
 // Cache only the verified game shell and its static assets, never any API or
 // authentication response. Keep caches belonging to other apps untouched.
 const PREFIX = "echo-arena-" + encodeURIComponent(new URL(self.registration.scope).pathname) + "-";
-const CACHE = PREFIX + "paradox-v3";
+const CACHE = PREFIX + "paradox-v3-1";
 const STATIC = ["/manifest.webmanifest","/icon-192.png","/icon-512.png"];
 const isStatic = path => STATIC.includes(path) || /^\/assets\/[A-Za-z0-9._/-]+\.(?:js|mjs|css|woff2?|png|webp|svg)$/.test(path) && !path.includes("..");
 const good = response => response.ok && !response.redirected && response.type !== "opaque";
@@ -14,7 +14,7 @@ async function storeShell(cache,response) {
   if(!good(response)||!response.headers.get("content-type")?.includes("text/html"))return;
   const html=await response.clone().text();
   // This route is static game UI only. Never preserve a login screen or error.
-  if(!html.includes("ВОЙТИ В ЭХО")||!html.includes("СВОЁ ПРОШЛОЕ"))return;
+  if(!html.includes("command-menu")||!html.includes("Echo Arena")||!html.includes("Выбери режим"))return;
   await cache.put("/",response);
   const links=[...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+)["']/g)].map(m=>m[1]).filter(isStatic);
   await Promise.allSettled([...new Set(links)].map(path=>storeStatic(cache,path)));

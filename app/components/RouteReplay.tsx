@@ -74,7 +74,7 @@ function Viewer({replay}:{replay:ReplayData}) {
       <button type="button" onClick={toggle} disabled={!stats.seconds} className="echo-replay-primary">{animating?"Пауза":atEnd?"Повтор":"Воспроизвести"}</button>
       <label className="echo-replay-slider"><span>Время: {formatTime(current)}</span><input aria-label="Время маршрута" type="range" min={stats.start} max={stats.end} step="any" value={current} disabled={!stats.seconds} onChange={event=>{setPlaying(false);setTime(Number(event.target.value));}}/></label>
     </div>
-    <p className="echo-replay-note">Фиолетовый: записанный путь; голубой: позиция и просмотренная часть; жёлтые кольца: реальные импульсы игрока. Сохраняются точки примерно каждые 0,1 с и все принятые импульсы, до последних 90 секунд / 1200 точек. Промежутки между точками и тепловая карта приблизительные. Это локальная запись, не серверная проверка результата.</p>
+    <details className="echo-replay-help"><summary>Как читать карту</summary><p className="echo-replay-note">Фиолетовый: записанный путь; голубой: позиция и просмотренная часть; жёлтые кольца: реальные импульсы игрока. Сохраняются точки примерно каждые 0,1 с и все принятые импульсы, до последних 90 секунд / 1200 точек. Промежутки между точками и тепловая карта приблизительные. Это локальная запись, не серверная проверка результата.</p></details>
   </section>;
 }
 export function RouteReplay({replay}:{replay?:unknown}){

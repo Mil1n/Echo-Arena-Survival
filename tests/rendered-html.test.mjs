@@ -32,10 +32,10 @@ test("server-renders the Echo Arena entry screen", async () => {
   const html = await response.text();
   assert.match(html, /<html[^>]*lang="ru"/i);
   assert.match(html, /<title>ЭХО-АРЕНА — переживи своё прошлое<\/title>/i);
-  assert.match(html, /ПЕРЕЖИВИ/);
-  assert.match(html, /СВОЁ ПРОШЛОЕ/);
-  assert.match(html, /ВОЙТИ В ЭХО/);
-  assert.match(html, /БЕЗ РЕГИСТРАЦИИ/);
+  assert.match(html, /Echo Arena/);
+  assert.match(html, /Выбери режим/);
+  assert.match(html, /aria-label="Играть"/);
+  assert.match(html, /Локальная игра/);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape|react-loading-skeleton/i);
 });
 

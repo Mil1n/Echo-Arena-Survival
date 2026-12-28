@@ -26,7 +26,7 @@ body {
   overflow: hidden;
   background: var(--ink);
   color: var(--text);
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-family: var(--font-geist-sans, "Segoe UI"), system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 button,
@@ -186,7 +186,7 @@ input:focus-visible {
   gap: 9px;
   margin-bottom: 20px;
   color: var(--cyan);
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.16em;
@@ -293,7 +293,7 @@ h1 span {
   padding: 7px 8px;
   border: 1px solid rgba(0, 0, 0, 0.18);
   background: rgba(0, 0, 0, 0.09);
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
   font-size: 9px;
 }
 
@@ -301,7 +301,7 @@ h1 span {
   display: grid;
   gap: 5px;
   color: #706982;
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
   font-size: 9px;
   letter-spacing: 0.11em;
 }
@@ -410,7 +410,7 @@ h1 span {
   padding: 10px 13px;
   border-left: 2px solid var(--cyan);
   background: rgba(7, 5, 13, 0.78);
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
   font-size: 9px;
   letter-spacing: 0.1em;
 }
@@ -423,7 +423,7 @@ h1 span {
   gap: 34px;
   padding-top: 12px;
   color: #696276;
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
   font-size: 9px;
   letter-spacing: 0.09em;
 }
@@ -451,7 +451,7 @@ h1 span {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
 }
 .hud-score span,
 .hud-time span { color: #716a82; font-size: 8px; letter-spacing: 0.13em; }
@@ -490,7 +490,7 @@ h1 span {
   place-items: center;
   gap: 13px;
   color: var(--cyan);
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
   font-size: 9px;
   letter-spacing: 0.14em;
 }
@@ -510,7 +510,7 @@ h1 span {
   position: absolute;
   z-index: 4;
   pointer-events: none;
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
 }
 
 .health-panel {
@@ -581,7 +581,7 @@ h1 span {
   border: 1px solid rgba(255, 79, 120, 0.4);
   background: rgba(25, 5, 16, 0.82);
   color: var(--danger);
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.13em;
@@ -613,7 +613,7 @@ h1 span {
   border: 1px solid rgba(var(--cyan-rgb), 0.15);
   border-radius: 50%;
   color: rgba(var(--cyan-rgb), 0.46);
-  font-family: var(--font-geist-mono), monospace;
+  font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace;
   font-size: 7px;
   letter-spacing: 0.12em;
   pointer-events: none;
@@ -641,7 +641,7 @@ h1 span {
 
 .action-button:disabled { opacity: 0.35; cursor: default; }
 .action-button strong { font-size: 9px; letter-spacing: 0.1em; }
-.action-button small { margin-top: -26px; color: #80788c; font-family: var(--font-geist-mono), monospace; font-size: 7px; }
+.action-button small { margin-top: -26px; color: #80788c; font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 7px; }
 .action-rings,
 .action-rings i { position: absolute; inset: 8px; border: 1px solid rgba(var(--cyan-rgb), 0.2); border-radius: 50%; }
 .action-rings i:first-child { inset: 10px; }
@@ -675,16 +675,16 @@ h1 span {
 
 .result-kicker { margin-bottom: 26px; }
 .result-layout { display: grid; grid-template-columns: 1fr 0.9fr; gap: clamp(24px, 5vw, 68px); }
-.result-title-label { margin: 0 0 7px; color: #766e85; font-family: var(--font-geist-mono), monospace; font-size: 8px; letter-spacing: 0.16em; }
+.result-title-label { margin: 0 0 7px; color: #766e85; font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 8px; letter-spacing: 0.16em; }
 .result-main h2 { max-width: 470px; margin: 0; font-size: clamp(34px, 4.5vw, 64px); line-height: 0.95; letter-spacing: -0.05em; text-transform: uppercase; }
 .result-cause { max-width: 440px; margin: 15px 0 26px; color: #aaa2b8; font-size: 13px; line-height: 1.55; }
 .result-score { position: relative; display: flex; flex-direction: column; align-items: flex-start; }
-.result-score span { color: var(--cyan); font-family: var(--font-geist-mono), monospace; font-size: 8px; letter-spacing: 0.15em; }
-.result-score strong { font-family: var(--font-geist-mono), monospace; font-size: clamp(38px, 5vw, 68px); line-height: 1.05; }
-.result-score em { padding: 4px 7px; background: var(--yellow); color: #181103; font-family: var(--font-geist-mono), monospace; font-size: 7px; font-style: normal; font-weight: 800; letter-spacing: 0.08em; }
+.result-score span { color: var(--cyan); font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 8px; letter-spacing: 0.15em; }
+.result-score strong { font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: clamp(38px, 5vw, 68px); line-height: 1.05; }
+.result-score em { padding: 4px 7px; background: var(--yellow); color: #181103; font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 7px; font-style: normal; font-weight: 800; letter-spacing: 0.08em; }
 
 .replay-card { border: 1px solid var(--line); background: rgba(2, 2, 7, 0.55); }
-.replay-head { display: flex; justify-content: space-between; padding: 9px 11px; border-bottom: 1px solid var(--line); font-family: var(--font-geist-mono), monospace; font-size: 7px; letter-spacing: 0.12em; }
+.replay-head { display: flex; justify-content: space-between; padding: 9px 11px; border-bottom: 1px solid var(--line); font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 7px; letter-spacing: 0.12em; }
 .replay-head span { color: var(--cyan); }
 .replay-head span i { display: inline-block; width: 5px; height: 5px; margin-right: 5px; border-radius: 50%; background: var(--danger); }
 .replay-head small { color: #716a7d; font-size: 7px; }
@@ -702,13 +702,13 @@ h1 span {
 
 .stat-grid { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; border-left: 1px solid var(--line); border-top: 1px solid var(--line); }
 .stat-grid div { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.stat-grid span { color: #706979; font-family: var(--font-geist-mono), monospace; font-size: 7px; letter-spacing: 0.1em; }
-.stat-grid strong { font-family: var(--font-geist-mono), monospace; font-size: 15px; }
+.stat-grid span { color: #706979; font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 7px; letter-spacing: 0.1em; }
+.stat-grid strong { font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 15px; }
 
 .unlock-banner { display: flex; align-items: center; gap: 13px; margin-top: 22px; padding: 11px 13px; border: 1px solid rgba(165, 101, 255, 0.24); background: rgba(165, 101, 255, 0.08); }
 .unlock-swatch { width: 32px; height: 32px; border-radius: 50%; background: conic-gradient(var(--cyan), var(--violet), var(--yellow), var(--cyan)); box-shadow: 0 0 20px rgba(165, 101, 255, 0.35); }
 .unlock-banner div { display: grid; gap: 2px; }
-.unlock-banner small { color: #81778f; font-family: var(--font-geist-mono), monospace; font-size: 7px; letter-spacing: 0.1em; }
+.unlock-banner small { color: #81778f; font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 7px; letter-spacing: 0.1em; }
 .unlock-banner strong { font-size: 11px; letter-spacing: 0.08em; }
 
 .result-actions { display: flex; gap: 12px; margin-top: 22px; }
@@ -736,13 +736,13 @@ h1 span {
 }
 
 .settings-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 22px; }
-.settings-head span { color: var(--cyan); font-family: var(--font-geist-mono), monospace; font-size: 8px; letter-spacing: 0.14em; }
+.settings-head span { color: var(--cyan); font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; font-size: 8px; letter-spacing: 0.14em; }
 .settings-head h2 { margin: 4px 0 0; font-size: 21px; letter-spacing: -0.03em; }
 .settings-head button { width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 50%; background: transparent; color: #91899d; font-size: 22px; cursor: pointer; }
 
 .range-setting { display: grid; gap: 11px; padding: 15px 0; border-bottom: 1px solid var(--line); }
 .range-setting > span { display: flex; justify-content: space-between; font-size: 12px; }
-.range-setting output { color: var(--cyan); font-family: var(--font-geist-mono), monospace; }
+.range-setting output { color: var(--cyan); font-family: var(--font-geist-mono, ui-monospace), "Cascadia Mono", Consolas, monospace; }
 .range-setting input { width: 100%; accent-color: var(--cyan); cursor: pointer; }
 .setting-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 60px; border: 0; border-bottom: 1px solid var(--line); padding: 10px 0; background: transparent; text-align: left; cursor: pointer; }
 .setting-toggle > span:first-child { display: grid; gap: 3px; }

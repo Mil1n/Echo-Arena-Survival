@@ -40,7 +40,7 @@ class ParadoxBrowser(unittest.TestCase):
         self.page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(self.origin+"/") else route.abort())
         self.page.add_init_script("""localStorage.setItem('echo-arena-settings-v1',JSON.stringify({volume:0,screenShake:false,flash:0,haptics:false,highContrast:false,quality:'low',gamepad:false}))""")
         self.page.goto(self.origin+"/",wait_until="domcontentloaded")
-        expect(self.page.get_by_role("button",name="ВОЙТИ В ЭХО")).to_be_enabled()
+        expect(self.page.get_by_role("button",name="Играть",exact=True)).to_be_enabled()
     def tearDown(self):
         self.page.context.close()
         self.assertEqual(self.errors,[])
@@ -111,7 +111,7 @@ class ParadoxBrowser(unittest.TestCase):
         expect(p.locator(".boss-alert")).to_contain_text("Сборщик",ignore_case=True)
         expect(p.locator(".paradox-objective")).to_contain_text("0/3")
         p.keyboard.press("Escape")
-        expect(p.get_by_role("dialog").filter(has_text="ПАУЗА")).to_be_visible()
+        expect(p.get_by_role("dialog").filter(has_text="Пауза")).to_be_visible()
 
     def test_offline_after_online_game(self):
         p=self.page
@@ -119,32 +119,61 @@ class ParadoxBrowser(unittest.TestCase):
         # Fetch the entry and the dynamically loaded Pixi game through the
         # active service worker once while online.
         p.reload(wait_until="domcontentloaded")
-        expect(p.get_by_role("button",name="ВОЙТИ В ЭХО")).to_be_enabled()
+        expect(p.get_by_role("button",name="Играть",exact=True)).to_be_enabled()
         self.mode("Дзен");self.start()
         p.wait_for_timeout(900)
         p.context.set_offline(True)
         p.reload(wait_until="domcontentloaded")
-        expect(p.get_by_role("button",name="ВОЙТИ В ЭХО")).to_be_enabled(timeout=15000)
+        expect(p.get_by_role("button",name="Играть",exact=True)).to_be_enabled(timeout=15000)
         self.mode("Дзен");self.start()
         before=self.tick()
         p.wait_for_function("before => Number(document.querySelector('.hud-time strong').textContent) > before",arg=before,timeout=45000)
+
+    def test_command_menu_layout_and_navigation(self):
+        p=self.page
+        launch=p.get_by_role("button",name="Играть",exact=True)
+        for width,height in [(1440,900),(1100,760),(390,844),(320,720)]:
+            p.set_viewport_size({"width":width,"height":height})
+            expect(launch).to_be_enabled()
+            self.assertEqual(p.locator(".paradox-mode").count(),9)
+            self.assertLessEqual(p.evaluate("document.documentElement.scrollWidth"),width)
+            pos=launch.bounding_box()
+            self.assertLessEqual(pos["y"]+pos["height"],height+1)
+            font=p.locator("#game-title").evaluate("e => getComputedStyle(e).fontFamily")
+            self.assertNotIn("Times New Roman",font)
+            if width==1440:
+                size=p.locator(".command-menu").evaluate("e=>[e.scrollHeight,e.clientHeight]")
+                self.assertLessEqual(size[0],size[1]+2)
+        p.set_viewport_size({"width":1440,"height":900})
+        p.get_by_role("button",name="Кампания",exact=True).first.click()
+        expect(p.locator(".campaign-stages")).to_be_visible()
+        self.assertEqual(p.locator(".campaign-stages button:disabled").count(),4)
+        self.mode("Дзен")
+        p.locator(".arena-options button").filter(has_text="Ледяной архив").click()
+        expect(p.locator(".arena-card-heading")).to_contain_text("Ледяной архив")
+        for label in ["Коллекция","Статистика","Настройки"]:
+            p.get_by_role("button",name=label,exact=True).click()
+            expect(p.get_by_role("dialog")).to_be_visible()
+            p.keyboard.press("Escape")
+            expect(p.get_by_role("dialog")).to_have_count(0)
+        expect(launch).to_be_enabled()
 
     def test_mobile_zen_pause_and_legacy_storage(self):
         p=self.page
         p.set_viewport_size({"width":320,"height":720})
         p.evaluate("""localStorage.setItem('echo-arena-progress-v1',JSON.stringify({best:4321,dailyBest:11,dailyDay:'2000-01-01',attempts:3,unlocked:['prism-trail'],recent:[]}))""")
         p.reload(wait_until="domcontentloaded")
-        expect(p.get_by_role("button",name="ВОЙТИ В ЭХО")).to_be_enabled()
+        expect(p.get_by_role("button",name="Играть",exact=True)).to_be_enabled()
         self.mode("Дзен")
         p.locator(".paradox-option").filter(has_text="Ледяной архив").click()
         self.start()
         p.wait_for_timeout(1400)
         p.keyboard.press("Escape")
-        expect(p.get_by_role("dialog").filter(has_text="ПАУЗА")).to_be_visible()
+        expect(p.get_by_role("dialog").filter(has_text="Пауза")).to_be_visible()
         before=self.tick();p.wait_for_timeout(750);self.assertEqual(self.tick(),before)
         self.assertLessEqual(p.evaluate("document.documentElement.scrollWidth"),320)
         p.once("dialog",lambda d:d.accept())
-        p.get_by_role("button",name="ЗАВЕРШИТЬ И ПОКАЗАТЬ РЕЗУЛЬТАТ").click()
+        p.get_by_role("button",name="Завершить и показать результат").click()
         expect(p.locator(".result-overlay")).to_be_visible()
         self.assertEqual(p.evaluate("JSON.parse(localStorage.getItem('echo-arena-progress-v1')).best"),4321)
         self.assertEqual(p.evaluate("JSON.parse(localStorage.getItem('echo-arena-paradox-v1')||'{}').attempts||0"),0)
